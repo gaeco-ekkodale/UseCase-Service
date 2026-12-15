@@ -10,9 +10,9 @@
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using UseCaseService.Infrastructure;
+using Gaeco.UseCase.Infrastructure;
 
-namespace UseCaseService.Api.Extensions.ServiceExtensions;
+namespace Gaeco.UseCase.Api.Extensions.ServiceExtensions;
 
 /// <summary>
 /// Extensions for data access related operations such as Entity Framework Core, Dapper, or other ORMs.
@@ -31,7 +31,10 @@ public static class DataAccessExtensions
                 $"Port={postgresOptions.Port};" +
                 $"Database={postgresOptions.Name};" +
                 $"Username={postgresOptions.User};" +
-                $"Password={postgresOptions.Password}");
+                $"Password={postgresOptions.Password};" +
+                // Npgsql 10 prefers GSS encryption by default; the Ubuntu based .NET 10 image ships no
+                // libgssapi_krb5 and the Postgres containers do not offer GSS, so skip the attempt.
+                "GSS Encryption Mode=Disable");
         }, ServiceLifetime.Scoped, ServiceLifetime.Scoped);
     }
 }

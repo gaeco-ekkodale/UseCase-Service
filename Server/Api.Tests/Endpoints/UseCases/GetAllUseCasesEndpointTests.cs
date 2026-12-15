@@ -10,15 +10,17 @@
 
 using Bogus;
 using FastEndpoints;
-using FluentAssertions;
+using Shouldly;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
-using UseCaseService.Api.DTOs;
-using UseCaseService.Api.Endpoints.UseCases;
-using UseCaseService.Domain.Models;
-using UseCaseService.Domain.Repositories;
+using Gaeco.UseCase.Api.DTOs;
+using Gaeco.UseCase.Api.Endpoints.UseCases;
+using Gaeco.UseCase.Domain.Repositories;
 
-namespace UseCaseService.Api.Test.Endpoints.UseCases;
+namespace Gaeco.UseCase.Api.Tests.Endpoints.UseCases;
+
+// Inside the namespace: otherwise the namespace Gaeco.UseCase hides the type UseCase.
+using Gaeco.UseCase.Domain.Models;
 
 public class GetAllUseCasesEndpointTests
 {
@@ -41,13 +43,13 @@ public class GetAllUseCasesEndpointTests
     [Fact]
     public async Task When_RepositoryHasData_Then_ReturnsAll()
     {
-        var list = Enumerable.Range(0, 5).Select(_ => new UseCase(Guid.NewGuid().ToString(), _faker.Commerce.ProductName(), _faker.Lorem.Sentence())).ToList();
+        var list = Enumerable.Range(0, 5).Select(_ => new UseCase(Guid.NewGuid(), _faker.Commerce.ProductName(), _faker.Lorem.Sentence())).ToList();
         repo.GetAllUseCasesAsync().Returns(list);
 
-        await ep.HandleAsync(CancellationToken.None);
+        await ep.HandleAsync(TestContext.Current.CancellationToken);
 
         var expectedDtos = list.Select(UseCaseDto.FromDomain);
-        ep.Response.Should().BeEquivalentTo(expectedDtos);
+        ep.Response.ToList().ShouldBeEquivalentTo(expectedDtos.ToList());
         await repo.Received(1).GetAllUseCasesAsync();
     }
 
@@ -56,7 +58,7 @@ public class GetAllUseCasesEndpointTests
     {
         repo.GetAllUseCasesAsync().Returns<Task<IEnumerable<UseCase>>>(_ => throw new Exception("err"));
 
-        Func<Task> act = () => ep.HandleAsync(CancellationToken.None);
-        await act.Should().ThrowAsync<Exception>();
+        Func<Task> act = () => ep.HandleAsync(TestContext.Current.CancellationToken);
+        await Should.ThrowAsync<Exception>(act);
     }
 }

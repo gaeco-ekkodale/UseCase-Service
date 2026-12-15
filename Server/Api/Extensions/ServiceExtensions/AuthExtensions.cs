@@ -12,10 +12,11 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using UseCaseService.Api.Options;
+using Gaeco.UseCase.Api.Authorization;
+using Gaeco.UseCase.Api.Options;
 
 
-namespace UseCaseService.Api.Extensions.ServiceExtensions;
+namespace Gaeco.UseCase.Api.Extensions.ServiceExtensions;
 
 /// <summary>
 /// Provides extension methods for IServiceCollection with topic: Authentication and Authorization
@@ -24,37 +25,41 @@ public static class AuthExtensions
 {
     /// <summary>
     /// Registers JWT Bearer authentication and authorization configured from <see cref="KeycloakOptions"/> via the options pattern.
-    /// Assumes <see cref="KeycloakOptions"/> has already been added with AddOptions / Configure in DI.
+    /// Assumes <see cref="KeycloakOptions"/> has already been added with AddOptions / Configure in DI. Accepts bearer
+    /// tokens of the realm for this service: issuer, signature, lifetime, and the service's client
+    /// (<see cref="KeycloakOptions.ClientId"/>) in <c>aud</c>. Every request not marked anonymous needs such a
+    /// token, in every environment; Development only allows the realm's metadata over http. Endpoints that change use
+    /// cases also need <see cref="AdminPolicy"/>.
     /// </summary>
     public static IServiceCollection AddKeycloakAuthentication(this IServiceCollection services, IHostEnvironment environment)
     {
-        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-                .AddJwtBearer(cfg =>
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<IOptions<KeycloakOptions>>((jwt, keycloak) =>
+            {
+                jwt.RequireHttpsMetadata = !environment.IsDevelopment();
+                jwt.IncludeErrorDetails = true;
+                jwt.Authority = keycloak.Value.RealmUrl;
+                jwt.TokenValidationParameters = new TokenValidationParameters
                 {
-                    var serviceProvider = services.BuildServiceProvider();
-                    var keycloakOptions = serviceProvider.GetRequiredService<IOptions<KeycloakOptions>>().Value;
+                    ValidateAudience = true,
+                    ValidAudience = keycloak.Value.ClientId,
+                    ValidateIssuerSigningKey = true,
+                    ValidateIssuer = true,
+                    ValidIssuer = keycloak.Value.RealmUrl,
+                    ValidateLifetime = true,
+                };
+            });
 
-                    cfg.RequireHttpsMetadata = !environment.IsDevelopment();
-                    cfg.IncludeErrorDetails = true;
-                    cfg.Authority = keycloakOptions.RealmUrl;
-                    cfg.TokenValidationParameters = new TokenValidationParameters()
-                    {
-                        ValidateAudience = false,
-                        ValidateIssuerSigningKey = true,
-                        ValidateIssuer = true,
-                        ValidIssuer = keycloakOptions.RealmUrl,
-                        ValidateLifetime = true,
-                    };
-                });
-
+        services.AddSingleton<IAuthorizationHandler, AdminAuthorizationHandler>();
         services.AddAuthorization(options =>
         {
-            if (!environment.IsDevelopment())
-            {
-                options.FallbackPolicy = new AuthorizationPolicyBuilder()
-                    .RequireAuthenticatedUser()
-                    .Build();
-            }
+            options.FallbackPolicy = new AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser()
+                .Build();
+            options.AddPolicy(AdminPolicy.Name, policy => policy
+                .RequireAuthenticatedUser()
+                .AddRequirements(new AdminRequirement()));
         });
 
         return services;

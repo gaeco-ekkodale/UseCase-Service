@@ -9,9 +9,11 @@
 // under that license.
 
 using FastEndpoints;
-using UseCaseService.Domain.Repositories;
+using Gaeco.UseCase.Api.Authorization;
+using Gaeco.UseCase.Api.Services.Publishing;
+using Gaeco.UseCase.Domain.Repositories;
 
-namespace UseCaseService.Api.Endpoints.UseCases;
+namespace Gaeco.UseCase.Api.Endpoints.UseCases;
 
 /// <summary>
 /// Represents the request for deleting a use case.
@@ -30,16 +32,19 @@ public class DeleteUseCaseRequest
 public class DeleteUseCaseEndpoint : Endpoint<DeleteUseCaseRequest>
 {
     private readonly IUseCasesRepository _repo;
+    private readonly UseCasePublicationSignal _publication;
     private readonly ILogger<DeleteUseCaseEndpoint> _logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DeleteUseCaseEndpoint"/> class.
     /// </summary>
     /// <param name="repo">The repository for accessing use case data.</param>
+    /// <param name="publication">Wakes the publication of the use cases up after a change.</param>
     /// <param name="logger">The logger for logging information and errors.</param>
-    public DeleteUseCaseEndpoint(IUseCasesRepository repo, ILogger<DeleteUseCaseEndpoint> logger)
+    public DeleteUseCaseEndpoint(IUseCasesRepository repo, UseCasePublicationSignal publication, ILogger<DeleteUseCaseEndpoint> logger)
     {
         _repo = repo;
+        _publication = publication;
         _logger = logger;
     }
 
@@ -49,12 +54,16 @@ public class DeleteUseCaseEndpoint : Endpoint<DeleteUseCaseRequest>
     public override void Configure()
     {
         Delete("usecases/{id}");
+        Policies(AdminPolicy.Name);
         Summary(s =>
         {
             s.Summary = "Delete use case";
-            s.Description = "Deletes an existing use case";
+            s.Description = "Deletes an existing use case. Requires the role admin of the PlatformConfig client (Keycloak:AdminRole of Keycloak:AdminClientId).";
         });
+        // The handler sends 200 without a body; FastEndpoints 8 would document 204 by default.
         Description(d => d
+            .ClearDefaultProduces(204)
+            .Produces(200)
             .Produces(404));
     }
 
@@ -66,14 +75,22 @@ public class DeleteUseCaseEndpoint : Endpoint<DeleteUseCaseRequest>
     /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
     public override async Task HandleAsync(DeleteUseCaseRequest req, CancellationToken ct)
     {
+        // An id that is no GUID names no use case.
+        if (!Guid.TryParse(req.Id, out var id))
+        {
+            await Send.NotFoundAsync(ct);
+            return;
+        }
+
         try
         {
-            await _repo.DeleteUseCaseAsync(req.Id);
-            await SendOkAsync(ct);
+            await _repo.DeleteUseCaseAsync(id);
+            _publication.Notify();
+            await Send.OkAsync(ct);
         }
         catch (OperationCanceledException)
         {
-            await SendNotFoundAsync(ct);
+            await Send.NotFoundAsync(ct);
         }
         catch (Exception ex)
         {

@@ -8,9 +8,10 @@
 // via any medium, is strictly prohibited except as expressly permitted
 // under that license.
 
-using UseCaseService.Domain.Models;
+namespace Gaeco.UseCase.Domain.Repositories;
 
-namespace UseCaseService.Domain.Repositories;
+// Inside the namespace: otherwise the namespace Gaeco.UseCase hides the type UseCase.
+using Gaeco.UseCase.Domain.Models;
 
 /// <summary>
 /// Repository interface for managing use-case entities.
@@ -29,7 +30,7 @@ public interface IUseCasesRepository
     /// <param name="id">The unique identifier of the use-case to retrieve.</param>
     /// <returns>The use-case with the specified identifier.</returns>
     /// <exception cref="OperationCanceledException">Thrown when the use-case is not found.</exception>
-    Task<UseCase> GetUseCaseAsync(string id);
+    Task<UseCase> GetUseCaseAsync(Guid id);
     
     /// <summary>
     /// Creates a new use-case in the repository.
@@ -41,7 +42,7 @@ public interface IUseCasesRepository
     /// <summary>
     /// Updates an existing use-case in the repository.
     /// </summary>
-    /// <param name="newUseCase">The use-case with updated information.</param>
+    /// <param name="newUseCase">The use-case with updated information: name, description, and when and by whom it was changed.</param>
     /// <returns>The updated use-case.</returns>
     /// <exception cref="OperationCanceledException">Thrown when the use-case is not found.</exception>
     Task<UseCase> UpdateUseCaseAsync(UseCase newUseCase);
@@ -52,5 +53,5 @@ public interface IUseCasesRepository
     /// <param name="id">The unique identifier of the use-case to delete.</param>
     /// <returns>The deleted use-case.</returns>
     /// <exception cref="OperationCanceledException">Thrown when the use-case is not found.</exception>
-    Task<UseCase> DeleteUseCaseAsync(string id);
+    Task<UseCase> DeleteUseCaseAsync(Guid id);
 }

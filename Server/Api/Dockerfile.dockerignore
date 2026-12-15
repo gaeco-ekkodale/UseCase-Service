@@ -1,0 +1,21 @@
+# Used by Server/Api/Dockerfile (build context = repository root).
+# Only the server sources and the root build files are needed.
+**/bin/
+**/obj/
+**/*.md
+**/*.user
+**/*.suo
+**/*.log
+**/logs/
+.git
+.vscode
+.vs
+**/Dockerfile*
+**/*.csproj.nuget.g.props
+**/*.csproj.nuget.g.targets
+_docker/
+docs/
+_pipeline/
+build/
+.nuke/
+out/

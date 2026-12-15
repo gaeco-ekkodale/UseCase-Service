@@ -9,12 +9,14 @@
 // under that license.
 
 using Microsoft.EntityFrameworkCore;
-using UseCaseService.Domain.Models;
 
-namespace UseCaseService.Infrastructure;
+namespace Gaeco.UseCase.Infrastructure;
+
+// Inside the namespace: otherwise the namespace Gaeco.UseCase hides the type UseCase.
+using Gaeco.UseCase.Domain.Models;
 
 /// <summary>
-/// Represents the database context for the application, managing use cases and outbox events.
+/// Represents the database context for the application, managing the use cases and their publication state.
 /// </summary>
 /// <remarks>
 /// This class is the primary entry point for interacting with the underlying database
@@ -28,9 +30,16 @@ public class UseCaseDbContext : DbContext
     public DbSet<UseCase> UseCases { get; set; }
 
     /// <summary>
-    /// Gets or sets the <see cref="DbSet{TEntity}"/> for the <see cref="OutboxEvent"/> entities.
+    /// Gets or sets the <see cref="DbSet{TEntity}"/> for the <see cref="UseCasePublication"/> entities:
+    /// what was last published of each use case on the Gaeco.UseCase.Contracts topic.
     /// </summary>
-    public DbSet<OutboxEvent> OutboxEvents { get; set; }
+    public DbSet<UseCasePublication> UseCasePublications { get; set; }
+
+    /// <summary>
+    /// Gets or sets the <see cref="DbSet{TEntity}"/> for the <see cref="TopicPosition"/> entities: the
+    /// service's record of each topic it publishes to.
+    /// </summary>
+    public DbSet<TopicPosition> TopicPositions { get; set; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="UseCaseDbContext"/> class.
@@ -51,11 +60,8 @@ public class UseCaseDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<UseCase>().HasKey(x => x.Id);
-        modelBuilder.Entity<OutboxEvent>().HasKey(x => x.Id);
-        modelBuilder.Entity<OutboxEvent>()
-            .Property(p => p.Payload)
-            .HasColumnType("text")
-            .IsRequired(false);
+        modelBuilder.Entity<UseCasePublication>().HasKey(x => x.UseCaseId);
+        modelBuilder.Entity<TopicPosition>().HasKey(x => x.Topic);
         base.OnModelCreating(modelBuilder);
     }
 }

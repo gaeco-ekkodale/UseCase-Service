@@ -9,10 +9,10 @@
 // under that license.
 
 using FastEndpoints;
-using UseCaseService.Api.DTOs;
-using UseCaseService.Domain.Repositories;
+using Gaeco.UseCase.Api.DTOs;
+using Gaeco.UseCase.Domain.Repositories;
 
-namespace UseCaseService.Api.Endpoints.UseCases;
+namespace Gaeco.UseCase.Api.Endpoints.UseCases;
 
 /// <summary>
 /// Represents the API endpoint for retrieving all use cases.
@@ -60,7 +60,7 @@ public class GetAllUseCasesEndpoint : EndpointWithoutRequest<IEnumerable<UseCase
         {
             var data = await _repo.GetAllUseCasesAsync();
             var dtos = data.Select(UseCaseDto.FromDomain);
-            await SendAsync(dtos, cancellation: ct);
+            await Send.OkAsync(dtos, ct);
         }
         catch (Exception ex)
         {

@@ -8,9 +8,10 @@
 // via any medium, is strictly prohibited except as expressly permitted
 // under that license.
 
-using UseCaseService.Domain.Models;
+namespace Gaeco.UseCase.Api.DTOs;
 
-namespace UseCaseService.Api.DTOs;
+// Inside the namespace: otherwise the namespace Gaeco.UseCase hides the type UseCase.
+using Gaeco.UseCase.Domain.Models;
 
 /// <summary>
 /// Represents a Data Transfer Object (DTO) for a use case.
@@ -28,9 +29,29 @@ public class UseCaseDto
     public required string Name { get; set; }
 
     /// <summary>
-    /// Gets or sets the description of the use case.
+    /// Gets or sets the description of the use case; empty when it has none.
     /// </summary>
     public required string Description { get; set; }
+
+    /// <summary>
+    /// When the use case was created; null for one created before this was recorded.
+    /// </summary>
+    public DateTimeOffset? CreatedAt { get; set; }
+
+    /// <summary>
+    /// The name of whoever created the use case.
+    /// </summary>
+    public string? CreatedBy { get; set; }
+
+    /// <summary>
+    /// When the use case was last changed; null if it was not changed since this was recorded.
+    /// </summary>
+    public DateTimeOffset? UpdatedAt { get; set; }
+
+    /// <summary>
+    /// The name of whoever changed the use case last.
+    /// </summary>
+    public string? UpdatedBy { get; set; }
 
     /// <summary>
     /// Creates a <see cref="UseCaseDto"/> from a <see cref="UseCase"/> domain model.
@@ -41,9 +62,13 @@ public class UseCaseDto
     {
         return new UseCaseDto
         {
-            Id = useCase.Id,
+            Id = useCase.Id.ToString("D"),
             Name = useCase.Name,
-            Description = useCase.Description
+            Description = useCase.Description,
+            CreatedAt = useCase.CreatedAt,
+            CreatedBy = useCase.CreatedBy,
+            UpdatedAt = useCase.UpdatedAt,
+            UpdatedBy = useCase.UpdatedBy,
         };
     }
 }

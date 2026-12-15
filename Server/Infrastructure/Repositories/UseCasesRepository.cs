@@ -9,12 +9,12 @@
 // under that license.
 
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using UseCaseService.Domain.Models;
-using UseCaseService.Domain.Repositories;
-using UseCaseService.Events.UseCases;
+using Gaeco.UseCase.Domain.Repositories;
 
-namespace UseCaseService.Infrastructure.Repositories;
+namespace Gaeco.UseCase.Infrastructure.Repositories;
+
+// Inside the namespace: otherwise the namespace Gaeco.UseCase hides the type UseCase.
+using Gaeco.UseCase.Domain.Models;
 
 /// <summary>
 /// Implementation of the use-cases repository using Entity Framework Core.
@@ -22,16 +22,10 @@ namespace UseCaseService.Infrastructure.Repositories;
 public class UseCasesRepository : IUseCasesRepository
 {
     private readonly UseCaseDbContext _context;
-    private readonly IOutboxRepository _outboxRepository;
-    private readonly IConfiguration _configuration;
-    private readonly string _useCaseTopic;
 
-    public UseCasesRepository(UseCaseDbContext context, IOutboxRepository outboxRepository, IConfiguration configuration)
+    public UseCasesRepository(UseCaseDbContext context)
     {
         _context = context;
-        _outboxRepository = outboxRepository;
-        _configuration = configuration;
-        _useCaseTopic = _configuration["Kafka:Topics:UseCase"] ?? throw new ArgumentNullException("Kafka:Topics:UseCase configuration is missing");
     }
 
     /// <inheritdoc />
@@ -43,7 +37,7 @@ public class UseCasesRepository : IUseCasesRepository
     }
 
     /// <inheritdoc />
-    public async Task<UseCase> GetUseCaseAsync(string id)
+    public async Task<UseCase> GetUseCaseAsync(Guid id)
     {
         var useCase = await _context.UseCases
             .SingleOrDefaultAsync(u => u.Id == id);
@@ -58,7 +52,6 @@ public class UseCasesRepository : IUseCasesRepository
     public async Task<UseCase> CreateUseCaseAsync(UseCase newUseCase)
     {
         var addedUseCase = await _context.UseCases.AddAsync(newUseCase);
-        _outboxRepository.Add(new UseCaseCreated(newUseCase.Id, newUseCase.Name, newUseCase.Description), _useCaseTopic, newUseCase.Id);
         await _context.SaveChangesAsync();
         return addedUseCase.Entity;
     }
@@ -74,14 +67,15 @@ public class UseCasesRepository : IUseCasesRepository
 
         useCase.Name = newUseCase.Name;
         useCase.Description = newUseCase.Description;
-        _outboxRepository.Add(new UseCaseUpdated(useCase.Id, useCase.Name, useCase.Description), _useCaseTopic, useCase.Id);
+        useCase.UpdatedAt = newUseCase.UpdatedAt;
+        useCase.UpdatedBy = newUseCase.UpdatedBy;
         await _context.SaveChangesAsync();
 
         return useCase;
     }
 
     /// <inheritdoc />
-    public async Task<UseCase> DeleteUseCaseAsync(string id)
+    public async Task<UseCase> DeleteUseCaseAsync(Guid id)
     {
         var useCase = await _context.UseCases
             .FirstOrDefaultAsync(u => u.Id == id);
@@ -90,7 +84,6 @@ public class UseCasesRepository : IUseCasesRepository
             throw new OperationCanceledException("Use case not found");
 
         var removedUseCase = _context.UseCases.Remove(useCase);
-        _outboxRepository.Add(new UseCaseDeleted(), _useCaseTopic, useCase.Id);
         await _context.SaveChangesAsync();
         return removedUseCase.Entity;
     }

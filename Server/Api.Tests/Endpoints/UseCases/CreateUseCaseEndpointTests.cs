@@ -10,16 +10,20 @@
 
 using Bogus;
 using FastEndpoints;
-using FluentAssertions;
+using Shouldly;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
-using UseCaseService.Api.DTOs;
-using UseCaseService.Api.Endpoints.UseCases;
-using UseCaseService.Domain.Models;
-using UseCaseService.Domain.Repositories;
+using System.Security.Claims;
+using Gaeco.UseCase.Api.DTOs;
+using Gaeco.UseCase.Api.Endpoints.UseCases;
+using Gaeco.UseCase.Api.Services.Publishing;
+using Gaeco.UseCase.Domain.Repositories;
 
-namespace UseCaseService.Api.Test.Endpoints.UseCases;
+namespace Gaeco.UseCase.Api.Tests.Endpoints.UseCases;
+
+// Inside the namespace: otherwise the namespace Gaeco.UseCase hides the type UseCase.
+using Gaeco.UseCase.Domain.Models;
 
 public class CreateUseCaseEndpointTests
 {
@@ -37,6 +41,7 @@ public class CreateUseCaseEndpointTests
 
         ep = Factory.Create<CreateUseCaseEndpoint>(
             repo,
+            new UseCasePublicationSignal(),
             logger);
     }
 
@@ -49,18 +54,18 @@ public class CreateUseCaseEndpointTests
             Name = _faker.Commerce.ProductName(),
             Description = _faker.Lorem.Sentence()
         };
-        var created = new UseCase(Guid.NewGuid().ToString(), req.Name, req.Description);
+        var created = new UseCase(Guid.NewGuid(), req.Name, req.Description);
         repo.CreateUseCaseAsync(Arg.Any<UseCase>()).Returns(created);
 
         // Act
-        await ep.HandleAsync(req, CancellationToken.None);
+        await ep.HandleAsync(req, TestContext.Current.CancellationToken);
         var rsp = ep.Response;
 
         // Assert
-        rsp.Should().NotBeNull();
-        rsp!.Id.Should().Be(created.Id);
-        rsp.Name.Should().Be(req.Name);
-        rsp.Description.Should().Be(req.Description);
+        rsp.ShouldNotBeNull();
+        rsp!.Id.ShouldBe(created.Id.ToString("D"));
+        rsp.Name.ShouldBe(req.Name);
+        rsp.Description.ShouldBe(req.Description);
         await repo.Received(1).CreateUseCaseAsync(Arg.Any<UseCase>());
     }
 
@@ -69,11 +74,65 @@ public class CreateUseCaseEndpointTests
     {
         var req = new CreateUseCaseRequest { Name = "", Description = "desc" };
 
-        await ep.HandleAsync(req, CancellationToken.None);
+        await ep.HandleAsync(req, TestContext.Current.CancellationToken);
 
-        ep.ValidationFailed.Should().BeTrue();
-        ep.ValidationFailures.Should().Contain(f => f.PropertyName == nameof(CreateUseCaseRequest.Name));
+        ep.ValidationFailed.ShouldBeTrue();
+        ep.ValidationFailures.ShouldContain(f => f.PropertyName == nameof(CreateUseCaseRequest.Name));
         await repo.DidNotReceive().CreateUseCaseAsync(Arg.Any<UseCase>());
+    }
+
+    [Fact]
+    public async Task When_RequestHasNoDescription_Then_TheUseCaseIsCreatedWithAnEmptyOne()
+    {
+        var req = new CreateUseCaseRequest { Name = "Energy monitoring", Description = null };
+        repo.CreateUseCaseAsync(Arg.Any<UseCase>()).Returns(call => call.Arg<UseCase>());
+
+        await ep.HandleAsync(req, TestContext.Current.CancellationToken);
+
+        ep.ValidationFailed.ShouldBeFalse();
+        ep.Response.Description.ShouldBe(string.Empty);
+        await repo.Received(1).CreateUseCaseAsync(Arg.Is<UseCase>(u => u.Description == string.Empty));
+    }
+
+    [Fact]
+    public async Task When_NameHasSurroundingSpaces_Then_TheyAreTrimmed()
+    {
+        repo.CreateUseCaseAsync(Arg.Any<UseCase>()).Returns(call => call.Arg<UseCase>());
+
+        await ep.HandleAsync(new CreateUseCaseRequest { Name = "  Energy monitoring " }, TestContext.Current.CancellationToken);
+
+        ep.Response.Name.ShouldBe("Energy monitoring");
+    }
+
+    [Fact]
+    public async Task When_NameIsTakenInAnotherCase_Then_Returns409()
+    {
+        repo.GetAllUseCasesAsync().Returns([new UseCase(Guid.NewGuid(), "Energy Monitoring", "")]);
+
+        await ep.HandleAsync(new CreateUseCaseRequest { Name = " energy monitoring" }, TestContext.Current.CancellationToken);
+
+        ep.HttpContext.Response.StatusCode.ShouldBe(409);
+        await repo.DidNotReceive().CreateUseCaseAsync(Arg.Any<UseCase>());
+    }
+
+    [Fact]
+    public async Task When_Created_Then_WhenAndByWhomAreRecorded()
+    {
+        var endpoint = Factory.Create<CreateUseCaseEndpoint>(
+            context => context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("name", "Eva Example")], "test")),
+            repo,
+            new UseCasePublicationSignal(),
+            Substitute.For<ILogger<CreateUseCaseEndpoint>>());
+        repo.CreateUseCaseAsync(Arg.Any<UseCase>()).Returns(call => call.Arg<UseCase>());
+        var before = DateTimeOffset.UtcNow;
+
+        await endpoint.HandleAsync(new CreateUseCaseRequest { Name = "Energy monitoring" }, TestContext.Current.CancellationToken);
+
+        var rsp = endpoint.Response;
+        rsp.CreatedBy.ShouldBe("Eva Example");
+        rsp.UpdatedBy.ShouldBe("Eva Example");
+        rsp.CreatedAt.ShouldNotBeNull().ShouldBeGreaterThanOrEqualTo(before);
+        rsp.UpdatedAt.ShouldBe(rsp.CreatedAt);
     }
 
     [Fact]
@@ -82,7 +141,7 @@ public class CreateUseCaseEndpointTests
         repo.CreateUseCaseAsync(Arg.Any<UseCase>()).Returns<Task<UseCase>>(_ => throw new Exception("boom"));
         var req = new CreateUseCaseRequest { Name = _faker.Lorem.Word(), Description = _faker.Lorem.Sentence() };
 
-        Func<Task> act = () => ep.HandleAsync(req, CancellationToken.None);
-        await act.Should().ThrowAsync<Exception>();
+        Func<Task> act = () => ep.HandleAsync(req, TestContext.Current.CancellationToken);
+        await Should.ThrowAsync<Exception>(act);
     }
 }

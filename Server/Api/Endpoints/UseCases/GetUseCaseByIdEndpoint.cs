@@ -9,10 +9,10 @@
 // under that license.
 
 using FastEndpoints;
-using UseCaseService.Api.DTOs;
-using UseCaseService.Domain.Repositories;
+using Gaeco.UseCase.Api.DTOs;
+using Gaeco.UseCase.Domain.Repositories;
 
-namespace UseCaseService.Api.Endpoints.UseCases;
+namespace Gaeco.UseCase.Api.Endpoints.UseCases;
 
 /// <summary>
 /// Represents the request for retrieving a use case by its ID.
@@ -67,15 +67,22 @@ public class GetUseCaseByIdEndpoint : Endpoint<GetUseCaseByIdRequest, UseCaseDto
     /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
     public override async Task HandleAsync(GetUseCaseByIdRequest req, CancellationToken ct)
     {
+        // An id that is no GUID names no use case.
+        if (!Guid.TryParse(req.Id, out var id))
+        {
+            await Send.NotFoundAsync(ct);
+            return;
+        }
+
         try
         {
-            var entity = await _repo.GetUseCaseAsync(req.Id);
+            var entity = await _repo.GetUseCaseAsync(id);
             var dto = UseCaseDto.FromDomain(entity);
-            await SendAsync(dto, cancellation: ct);
+            await Send.OkAsync(dto, ct);
         }
         catch (OperationCanceledException)
         {
-            await SendNotFoundAsync(ct);
+            await Send.NotFoundAsync(ct);
         }
         catch (Exception ex)
         {

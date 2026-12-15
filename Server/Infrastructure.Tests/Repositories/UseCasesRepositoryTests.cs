@@ -9,59 +9,49 @@
 // under that license.
 
 using Bogus;
-using FluentAssertions;
+using Shouldly;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using NSubstitute;
-using UseCaseService.Domain.Models;
-using UseCaseService.Domain.Repositories;
-using UseCaseService.Infrastructure.Repositories;
+using Gaeco.UseCase.Infrastructure.Repositories;
 
-namespace UseCaseService.Infrastructure.Tests.Repositories;
+namespace Gaeco.UseCase.Infrastructure.Tests.Repositories;
+
+// Inside the namespace: otherwise the namespace Gaeco.UseCase hides the type UseCase.
+using Gaeco.UseCase.Domain.Models;
 
 public class UseCasesRepositoryTests : IDisposable
 {
     private static Faker<UseCase> FakerUseCase => new Faker<UseCase>()
         .CustomInstantiator(f => new UseCase(
-            f.Random.AlphaNumeric(32),
+            f.Random.Guid(),
             f.Commerce.ProductName(),
             f.Lorem.Sentence(5)));
 
     private readonly UseCaseDbContext _context;
-    private readonly IOutboxRepository _outboxRepo;
     private readonly UseCasesRepository _repo;
-    private readonly IConfiguration _configuration;
 
     public UseCasesRepositoryTests()
     {
         var options = new DbContextOptionsBuilder<UseCaseDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
-        _configuration = Substitute.For<IConfiguration>();
-        _configuration["Kafka:Topics:UseCase"].Returns("usecase-topic");
 
         _context = new UseCaseDbContext(options);
-        _outboxRepo = new OutboxRepository(_context);
-        _repo = new UseCasesRepository(_context, _outboxRepo, _configuration);
+        _repo = new UseCasesRepository(_context);
     }
 
     [Fact]
-    public async Task When_CreatingUseCase_Then_UseCasePersistedAndOutboxEventAdded()
+    public async Task When_CreatingUseCase_Then_UseCasePersisted()
     {
         var useCase = FakerUseCase.Generate();
 
         var created = await _repo.CreateUseCaseAsync(useCase);
 
-        created.Should().NotBeNull();
-        (await _context.UseCases.CountAsync()).Should().Be(1);
-        (await _context.OutboxEvents.CountAsync()).Should().Be(1);
-        var evt = await _context.OutboxEvents.FirstAsync();
-        evt.EventType.Should().Be("UseCaseCreated");
-        evt.AggregateId.Should().Be(useCase.Id);
+        created.ShouldNotBeNull();
+        (await _context.UseCases.CountAsync(TestContext.Current.CancellationToken)).ShouldBe(1);
     }
 
     [Fact]
-    public async Task When_UpdatingExistingUseCase_Then_UseCaseUpdatedAndOutboxEventAdded()
+    public async Task When_UpdatingExistingUseCase_Then_UseCaseUpdated()
     {
         var original = FakerUseCase.Generate();
         await _repo.CreateUseCaseAsync(original);
@@ -71,26 +61,43 @@ public class UseCasesRepositoryTests : IDisposable
 
         var updated = await _repo.UpdateUseCaseAsync(original);
 
-        updated.Name.Should().Be("Updated Name");
-        updated.Description.Should().Be("Updated Description");
-        (await _context.OutboxEvents.CountAsync()).Should().Be(2); // Created + Updated
-        (await _context.OutboxEvents.Select(e => e.EventType).ToListAsync())
-            .Should().Contain(new[] { "UseCaseCreated", "UseCaseUpdated" });
+        updated.Name.ShouldBe("Updated Name");
+        updated.Description.ShouldBe("Updated Description");
+        (await _context.UseCases.SingleAsync(TestContext.Current.CancellationToken)).Name.ShouldBe("Updated Name");
     }
 
     [Fact]
-    public async Task When_DeletingExistingUseCase_Then_UseCaseRemovedAndOutboxEventAdded()
+    public async Task When_UpdatingExistingUseCase_Then_WhenAndByWhomItChangedAreTakenOver_AndItsCreationKept()
+    {
+        var created = new DateTimeOffset(2026, 11, 1, 9, 0, 0, TimeSpan.Zero);
+        var changed = created.AddDays(3);
+        var original = FakerUseCase.Generate();
+        original.CreatedAt = created;
+        original.CreatedBy = "Eva Example";
+        original.UpdatedAt = created;
+        original.UpdatedBy = "Eva Example";
+        await _repo.CreateUseCaseAsync(original);
+
+        var updated = await _repo.UpdateUseCaseAsync(
+            new UseCase(original.Id, "Renamed", string.Empty) { UpdatedAt = changed, UpdatedBy = "Max Sample" });
+
+        updated.Description.ShouldBe(string.Empty);
+        updated.CreatedAt.ShouldBe(created);
+        updated.CreatedBy.ShouldBe("Eva Example");
+        updated.UpdatedAt.ShouldBe(changed);
+        updated.UpdatedBy.ShouldBe("Max Sample");
+    }
+
+    [Fact]
+    public async Task When_DeletingExistingUseCase_Then_UseCaseRemoved()
     {
         var uc = FakerUseCase.Generate();
         await _repo.CreateUseCaseAsync(uc);
 
         var deleted = await _repo.DeleteUseCaseAsync(uc.Id);
 
-        deleted.Id.Should().Be(uc.Id);
-        (await _context.UseCases.AnyAsync()).Should().BeFalse();
-        (await _context.OutboxEvents.CountAsync()).Should().Be(2); // Created + Deleted
-        var types = await _context.OutboxEvents.Select(e => e.EventType).ToListAsync();
-        types.Should().Contain(new[] { "UseCaseCreated", "UseCaseDeleted" });
+        deleted.Id.ShouldBe(uc.Id);
+        (await _context.UseCases.AnyAsync(TestContext.Current.CancellationToken)).ShouldBeFalse();
     }
 
     [Fact]
@@ -103,17 +110,19 @@ public class UseCasesRepositoryTests : IDisposable
         }
 
         var all = (await _repo.GetAllUseCasesAsync()).ToList();
-        all.Should().HaveCount(3);
-        all.Select(a => a.Id).Should().BeEquivalentTo(list.Select(l => l.Id));
+        all.Count.ShouldBe(3);
+        all.Select(a => a.Id).ShouldBe(list.Select(l => l.Id), ignoreOrder: true);
     }
 
     [Fact]
     public async Task When_GettingNonExistingUseCase_Then_ThrowsOperationCanceledException()
     {
-        var act = async () => await _repo.GetUseCaseAsync(Guid.NewGuid().ToString("N"));
+        var act = async () => await _repo.GetUseCaseAsync(Guid.NewGuid());
 
-        await act.Should().ThrowAsync<OperationCanceledException>()
-            .WithMessage("Use case not found");
+        // An OperationCanceledException thrown from an async method cancels the task; Shouldly's
+        // ThrowAsync then reports a new TaskCanceledException, xUnit's Assert keeps the original one.
+        var ex = await Assert.ThrowsAsync<OperationCanceledException>(act);
+        ex.Message.ShouldBe("Use case not found");
     }
 
     public void Dispose()

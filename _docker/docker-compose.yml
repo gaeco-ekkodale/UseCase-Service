@@ -16,110 +16,84 @@ services:
   # --------------------------------------------------------------------------
   # PostgreSQL Database for UseCaseService
   # --------------------------------------------------------------------------
-  usecase-postgres:
-    image: postgres:14
+  use-case-postgres:
+    image: postgres:18
+    restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${USECASE_POSTGRES_PASSWORD}
-      POSTGRES_USER: ${USECASE_POSTGRES_USER}
-      POSTGRES_DB: ${USECASE_POSTGRES_DATABASE}
-    expose:
-      - 5432
+      POSTGRES_USER: usecase_user
+      POSTGRES_DB: usecasedb
     volumes:
       # Long "type: bind" form so `docker compose config --no-path-resolution` keeps
       # the ${VOLUME_BASE_PATH} source intact (short form gets mis-typed as a volume).
       - type: bind
         source: ${VOLUME_BASE_PATH}/usecase/postgres/
-        target: /var/lib/postgresql/data
+        target: /var/lib/postgresql
     networks:
       - internal
     healthcheck:
-      test:
-        [
-          "CMD",
-          "pg_isready",
-          "-q",
-          "-h",
-          "127.0.0.1",
-          "-d",
-          "${USECASE_POSTGRES_DATABASE}",
-          "-U",
-          "${USECASE_POSTGRES_USER}",
-        ]
-      interval: 10s
+      # Every check starts a process in the container: often while starting, rarely once healthy.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-d", "usecasedb", "-U", "usecase_user"]
+      interval: 5m
       timeout: 5s
-      retries: 50
-      start_period: 30s
+      retries: 3
+      start_period: 5m
+      start_interval: 2s
 
   # ==========================================================================
   # 2. APPLICATION SERVICES
   # ==========================================================================
 
-  usecase-server:
-    image: ${IMAGE_BASE_PATH}/usecase-server:${USECASE_SERVER_TAG}
-    expose:
-      - 80
+  use-case-server:
+    image: ${IMAGE_BASE_PATH}/use-case-server:${USECASE_SERVER_TAG}
+    restart: unless-stopped
     environment:
       Keycloak__ServerUrl: https://${KEYCLOAK_SERVER_HOSTNAME}
       Keycloak__Realm: ${KEYCLOAK_REALM}
       Keycloak__Authority: https://${KEYCLOAK_SERVER_HOSTNAME}/realms/${KEYCLOAK_REALM}
-      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT}
-      Database__Host: usecase-postgres
+      ASPNETCORE_ENVIRONMENT: Production
+      Database__Host: use-case-postgres
       Database__Port: 5432
-      Database__Name: ${USECASE_POSTGRES_DATABASE}
-      Database__User: ${USECASE_POSTGRES_USER}
+      Database__Name: usecasedb
+      Database__User: usecase_user
       Database__Password: ${USECASE_POSTGRES_PASSWORD}
+      # The client core-use-case; the platform host creates it with this secret (label app.client.secret).
+      KEYCLOAK_CLIENT_ID: core-use-case
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET}
+      # Kafka: the broker and the token endpoint. The login is the service's client
+      # (KEYCLOAK_CLIENT_ID / KEYCLOAK_CLIENT_SECRET). The published topic and the producer settings
+      # are fixed in the service.
       Kafka__Address: ${KAFKA_ADDRESS}
-      Kafka__AutoOffsetReset: ${KAFKA_AUTO_OFFSET_RESET}
-      Kafka__SessionTimeoutMs: ${KAFKA_SESSION_TIMEOUT_MS}
-      Kafka__MaxPollIntervalMs: ${KAFKA_MAX_POLL_INTERVAL_MS}
-      Kafka__Topics__UseCase: ${KAFKA_TOPICS_USECASE}
+      # Fetched inside the Docker network; the token still names the public Keycloak URL as issuer.
+      Kafka__TokenEndpoint: ${KEYCLOAK_URL}/realms/${KEYCLOAK_REALM}/protocol/openid-connect/token
       OpenTelemetry__OtlpEndpoint: ${OTLP_ENDPOINT}
     networks:
       - internal
       - gaeco-network
       - traefik-proxy
+    depends_on:
+      use-case-postgres:
+        condition: service_healthy
     healthcheck:
-      test:
-        [
-          "CMD",
-          "bash",
-          "-c",
-          "exec 3<>/dev/tcp/localhost/80 && echo -e 'GET /health HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3 | grep -q '200 OK'",
-        ]
-      interval: 10s
+      # Every check starts a process in the container: often while starting, rarely once healthy.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/80 && echo -e 'GET /health HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3 | grep -q '200 OK'"]
+      interval: 5m
       timeout: 5s
-      retries: 50
+      retries: 3
+      start_period: 5m
+      start_interval: 2s
     labels:
+      # The client core-use-case with Kafka access; the AppOrchestrator generates
+      # KEYCLOAK_CLIENT_SECRET as a field of the package.
+      - "app.client=core-use-case"
+      - "app.client.secret=${KEYCLOAK_CLIENT_SECRET}"
+      - "app.client.kafka=true"
       - "traefik.enable=true"
       - "traefik.docker.network=traefik-proxy"
       - "traefik.http.routers.${STACK_NAME}-server.rule=Host(`${USECASE_SERVER_HOSTNAME}`)"
       - "traefik.http.routers.${STACK_NAME}-server.entrypoints=https"
       - "traefik.http.routers.${STACK_NAME}-server.tls.certresolver=letsencrypt"
       - "traefik.http.services.${STACK_NAME}-server.loadbalancer.server.port=80"
-    depends_on:
-      usecase-postgres:
-        condition: service_healthy
-
-  usecase-client:
-    image: ${IMAGE_BASE_PATH}/usecase-client:${USECASE_CLIENT_TAG}
-    expose:
-      - 80
-    environment:
-      VITE_API_URL: https://${USECASE_SERVER_HOSTNAME}
-      VITE_MOUNT_PATH: ${MOUNT_ROUTE}
-    depends_on:
-      usecase-server:
-        condition: service_healthy
-    networks:
-      - gaeco-network
-    labels:
-      "app.mfe.id": "app-usecase"
-      "app.mfe.displayName": "UseCases"
-      "app.mfe.description": "UseCases Application"
-      "app.mfe.iconPath": "/Usecase.svg"
-      "app.mfe.entrypointPath": "/assets/remoteEntry.js"
-      "app.mfe.exposedModule": "App"
-      "app.mfe.route": "${MOUNT_ROUTE}"
 
 networks:
   internal:

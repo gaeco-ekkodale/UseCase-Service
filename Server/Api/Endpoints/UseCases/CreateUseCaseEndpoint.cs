@@ -9,11 +9,15 @@
 // under that license.
 
 using FastEndpoints;
-using UseCaseService.Api.DTOs;
-using UseCaseService.Domain.Models;
-using UseCaseService.Domain.Repositories;
+using Gaeco.UseCase.Api.Authorization;
+using Gaeco.UseCase.Api.DTOs;
+using Gaeco.UseCase.Api.Services.Publishing;
+using Gaeco.UseCase.Domain.Repositories;
 
-namespace UseCaseService.Api.Endpoints.UseCases;
+namespace Gaeco.UseCase.Api.Endpoints.UseCases;
+
+// Inside the namespace: otherwise the namespace Gaeco.UseCase hides the type UseCase.
+using Gaeco.UseCase.Domain.Models;
 
 /// <summary>
 /// Represents the request data for creating a new use case.
@@ -26,9 +30,9 @@ public class CreateUseCaseRequest
     public string Name { get; set; } = default!;
 
     /// <summary>
-    /// Gets or sets the description for the new use case.
+    /// Gets or sets the description for the new use case; optional.
     /// </summary>
-    public string Description { get; set; } = default!;
+    public string? Description { get; set; }
 }
 
 /// <summary>
@@ -37,16 +41,19 @@ public class CreateUseCaseRequest
 public class CreateUseCaseEndpoint : Endpoint<CreateUseCaseRequest, UseCaseDto>
 {
     private readonly IUseCasesRepository _repo;
+    private readonly UseCasePublicationSignal _publication;
     private readonly ILogger<CreateUseCaseEndpoint> _logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CreateUseCaseEndpoint"/> class.
     /// </summary>
     /// <param name="repo">The use case repository.</param>
+    /// <param name="publication">Wakes the publication of the use cases up after a change.</param>
     /// <param name="logger">The logger instance.</param>
-    public CreateUseCaseEndpoint(IUseCasesRepository repo, ILogger<CreateUseCaseEndpoint> logger)
+    public CreateUseCaseEndpoint(IUseCasesRepository repo, UseCasePublicationSignal publication, ILogger<CreateUseCaseEndpoint> logger)
     {
         _repo = repo;
+        _publication = publication;
         _logger = logger;
     }
 
@@ -56,11 +63,13 @@ public class CreateUseCaseEndpoint : Endpoint<CreateUseCaseRequest, UseCaseDto>
     public override void Configure()
     {
         Post("usecases");
+        Policies(AdminPolicy.Name);
         Summary(s =>
         {
             s.Summary = "Create a new use case";
-            s.Description = "Creates a new use case and returns its data";
+            s.Description = "Creates a new use case and returns its data. Requires the role admin of the PlatformConfig client (Keycloak:AdminRole of Keycloak:AdminClientId).";
         });
+        Description(d => d.ProducesProblemFE(409));
     }
 
     /// <summary>
@@ -71,19 +80,36 @@ public class CreateUseCaseEndpoint : Endpoint<CreateUseCaseRequest, UseCaseDto>
     /// <returns>A task that represents the asynchronous operation.</returns>
     public override async Task HandleAsync(CreateUseCaseRequest req, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(req.Name) || string.IsNullOrWhiteSpace(req.Description))
+        if (string.IsNullOrWhiteSpace(req.Name))
         {
-            AddError(r => r.Name, "Name and Description are required");
-            await SendErrorsAsync(cancellation: ct);
+            AddError(r => r.Name, "Name is required");
+            await Send.ErrorsAsync(cancellation: ct);
+            return;
+        }
+
+        var name = req.Name.Trim();
+        if (await UseCaseNames.IsTakenAsync(_repo, name))
+        {
+            AddError(r => r.Name, "A use case with this name exists already");
+            await Send.ErrorsAsync(StatusCodes.Status409Conflict, ct);
             return;
         }
 
         try
         {
-            var entity = new UseCase(Guid.NewGuid().ToString(), req.Name, req.Description);
+            var now = DateTimeOffset.UtcNow;
+            var author = UseCaseAuthor.Of(User);
+            var entity = new UseCase(Guid.NewGuid(), name, req.Description?.Trim() ?? string.Empty)
+            {
+                CreatedAt = now,
+                CreatedBy = author,
+                UpdatedAt = now,
+                UpdatedBy = author,
+            };
             var created = await _repo.CreateUseCaseAsync(entity);
+            _publication.Notify();
             var dto = UseCaseDto.FromDomain(created);
-            await SendAsync(dto, cancellation: ct);
+            await Send.OkAsync(dto, ct);
         }
         catch (Exception ex)
         {

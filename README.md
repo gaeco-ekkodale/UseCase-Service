@@ -1,12 +1,12 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/gaeco-ekkodale/.github/main/assets/gaeco_logo_horizontal_color.png" width="200" alt="gaeco logo">
 
-  # UseCaseService
+  # core-use-case
 
   <em>Manages use cases - the context that scopes which building data and which access rights apply.</em>
 
   [![License](https://img.shields.io/badge/license-fair--code-blue.svg)](LICENSE.md)
-  [![Version](https://img.shields.io/github/v/release/gaeco-ekkodale/UseCase-Service)](../../releases)
+  [![Version](https://img.shields.io/github/v/release/gaeco-ekkodale/core-use-case)](../../releases)
 
   [gaeco-ekkodale Organization](https://github.com/gaeco-ekkodale) · [All Repos](https://github.com/orgs/gaeco-ekkodale/repositories)
 </div>
@@ -19,80 +19,56 @@ gaeco (Graphs for Architecture, Engineering, Construction, Operations) is an eve
 
 ---
 
-## What this service does
+## What it does
 
-A use case is gaeco's unit of context. It carries a name, a description and an id, and it is what allows the platform to serve different departments from one shared model without forcing them onto one rigid schema: the same classification can be visible with different properties and different permissions depending on the use case a user is working in.
+A use case is the context data is seen and edited in: every view and every access right in gaeco is
+bound to one. core-use-case keeps the use cases (id, name, description) and publishes every change
+on a Kafka topic; other services keep them in their own database with the package
+`Gaeco.UseCase.Projection`. The use case id is referenced across the platform, by the
+[Access service](https://github.com/gaeco-ekkodale/Access-Service) for rights, by the event router
+for the graph of each use case. It has no UI: admins manage use cases in
+[PlatformConfig](https://github.com/gaeco-ekkodale/PlatformConfig). What a use case is for users:
+[user guide](https://github.com/gaeco-ekkodale/gaeco/tree/main/docs/user).
 
-The UseCaseService manages these use cases via CRUD operations and publishes every change as an event. Use case ids are referenced across the platform — most importantly by the [AccessService](https://github.com/gaeco-ekkodale/AccessService), where an access right is only unique in combination with a use case, and by the [InstanceService](https://github.com/gaeco-ekkodale/InstanceService), which manages its graph data per use case.
+## Running it
 
-## Repository Structure
+core-use-case is part of the gaeco platform core and runs with it; see the
+[quickstart](https://github.com/gaeco-ekkodale/gaeco).
 
-- `Server/Api/`: ASP.NET Core Web API
-- `Server/Domain/`: domain models and contracts
-- `Server/Infrastructure/`: EF Core data access and Kafka integration
-- `Server/Events/`: Kafka event contracts
-- `Server/Api.Tests/`, `Server/Infrastructure.Tests/`: unit tests
-- `Client/`: React micro-frontend, exposed via Module Federation
-- `_docker/`: Compose definition, env schemas and the App Registry package manifest
-- `_docu/`: developer and user documentation
-- `_pipeline/`: Azure DevOps CI/CD pipeline definitions
-- `build/`: NUKE build scripts
+## Develop locally
 
-## Tech Stack
-
-- **Backend**: .NET 8, ASP.NET Core, Entity Framework Core
-- **Frontend**: React, TypeScript, Vite, Material UI, material-react-table, Tailwind CSS, React Query, Module Federation
-- **Infrastructure**: PostgreSQL, Apache Kafka, Keycloak, Docker
-- **Build**: NUKE
-
-## Local Development
-
-### Prerequisites
-
-- Docker Desktop
-- .NET 8 SDK
-- Node.js 20+
-- The shared platform infrastructure (Keycloak, Kafka) plus PluginHost and AppOrchestrator — see [`_docu/user/01-Installation.md`](_docu/user/01-Installation.md)
-
-### Start with Docker Compose
+Needs Docker, the .NET 10 SDK and the local gaeco stack (Keycloak, Kafka).
 
 ```bash
 cd _docker
-docker compose -p usecase-service -f docker-compose.yml -f docker-compose-override.yml up -d
+cp .env.example .env
+docker compose up -d --build     # docker-compose.yml + docker-compose.override.yml
 ```
 
-Ports are driven by the `USECASE_*_OUTERPORT` variables in the environment files; the API exposes Swagger at `/swagger`.
-
-### Run the client locally
+The image restores the `Gaeco.*` packages with the build secret `nugetconfig`
+(`../../_docker/docker-compose-files/nuget.config`). Ports on `127.0.0.1`: API `5130`
+(Swagger at `/swagger`), PostgreSQL `5511`.
 
 ```bash
-cd Client
-npm ci
-npm run dev
+dotnet run --project Server/Api      # appsettings.Development.json, http://localhost:5130
+dotnet test Gaeco.UseCase.sln        # Docker needed (Testcontainers)
 ```
 
-The client is a micro-frontend. In an integrated setup the `usecase-client` container publishes its micro-frontend metadata, which the AppOrchestrator discovers and binds into the PluginHost automatically.
-
-## Build and Test
-
-```bash
-./build.sh     # Linux/macOS
-.\build.ps1    # Windows
-```
-
-- Backend tests: `dotnet test` from the repository root
-- Frontend build: `npm run build` in `Client/`
-
-## Integration
-
-- **Authentication**: Keycloak (OIDC/JWT). The PluginHost authenticates the user and performs a token exchange to obtain a token scoped to the use case plugin, which the plugin then uses against this service's API.
-- **Events**: creating, updating or deleting a use case publishes a corresponding event to Apache Kafka, keeping consuming services loosely coupled and up to date.
+| Folder | What |
+|---|---|
+| `Server/Api`, `Server/Domain`, `Server/Infrastructure` | The service |
+| `Packages/Contracts` | `Gaeco.UseCase.Contracts`: the Kafka contract ([README](Packages/Contracts/README.md)) |
+| `Packages/Projection` | `Gaeco.UseCase.Projection`: the topic as tables for consumers ([README](Packages/Projection/README.md)) |
+| `_docker` | Compose files, env schemas and the package manifest for the AppOrchestrator |
 
 ## Documentation
 
-- [Concepts](_docu/developer/01-Concepts.md)
-- [Patterns](_docu/developer/02-Patterns.md)
-- [Used Technologies](_docu/developer/03-Used-Technologies.md)
-- [Data Model](_docu/developer/04-Data-Model.md)
-- [Software Architecture](_docu/developer/05-Software-Architecture.md)
-- [Installation](_docu/user/01-Installation.md) · [User Manual](_docu/user/02-User-Manual.md)
+- [User docs](docs/user/): what users notice of use cases
+- [Developer docs](docs/developer/): [architecture](docs/developer/01-architecture.md),
+  [interfaces](docs/developer/02-interfaces.md), [data model](docs/developer/03-data-model.md),
+  [configuration](docs/developer/04-configuration.md), [development](docs/developer/05-development.md),
+  [memory](docs/developer/06-memory.md)
+
+## License
+
+[Source Available](LICENSE.md)

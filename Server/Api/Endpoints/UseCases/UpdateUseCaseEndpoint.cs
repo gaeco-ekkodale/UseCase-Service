@@ -9,10 +9,14 @@
 // under that license.
 
 using FastEndpoints;
-using UseCaseService.Domain.Models;
-using UseCaseService.Domain.Repositories;
+using Gaeco.UseCase.Api.Authorization;
+using Gaeco.UseCase.Api.Services.Publishing;
+using Gaeco.UseCase.Domain.Repositories;
 
-namespace UseCaseService.Api.Endpoints.UseCases;
+namespace Gaeco.UseCase.Api.Endpoints.UseCases;
+
+// Inside the namespace: otherwise the namespace Gaeco.UseCase hides the type UseCase.
+using Gaeco.UseCase.Domain.Models;
 
 /// <summary>
 /// Represents the request for updating an existing use case.
@@ -30,9 +34,9 @@ public class UpdateUseCaseRequest
     public string Name { get; set; } = default!;
 
     /// <summary>
-    /// Gets or sets the new description of the use case.
+    /// Gets or sets the new description of the use case; optional.
     /// </summary>
-    public string Description { get; set; } = default!;
+    public string? Description { get; set; }
 }
 
 /// <summary>
@@ -41,16 +45,19 @@ public class UpdateUseCaseRequest
 public class UpdateUseCaseEndpoint : Endpoint<UpdateUseCaseRequest>
 {
     private readonly IUseCasesRepository _repo;
+    private readonly UseCasePublicationSignal _publication;
     private readonly ILogger<UpdateUseCaseEndpoint> _logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="UpdateUseCaseEndpoint"/> class.
     /// </summary>
     /// <param name="repo">The repository for accessing use case data.</param>
+    /// <param name="publication">Wakes the publication of the use cases up after a change.</param>
     /// <param name="logger">The logger for logging information and errors.</param>
-    public UpdateUseCaseEndpoint(IUseCasesRepository repo, ILogger<UpdateUseCaseEndpoint> logger)
+    public UpdateUseCaseEndpoint(IUseCasesRepository repo, UseCasePublicationSignal publication, ILogger<UpdateUseCaseEndpoint> logger)
     {
         _repo = repo;
+        _publication = publication;
         _logger = logger;
     }
 
@@ -60,13 +67,19 @@ public class UpdateUseCaseEndpoint : Endpoint<UpdateUseCaseRequest>
     public override void Configure()
     {
         Put("usecases/{id}");
+        Policies(AdminPolicy.Name);
         Summary(s =>
         {
             s.Summary = "Update use case";
-            s.Description = "Updates an existing use case";
+            s.Description = "Updates an existing use case. Requires the role admin of the PlatformConfig client (Keycloak:AdminRole of Keycloak:AdminClientId).";
         });
+        // The handler sends 200 without a body; FastEndpoints 8 would document 204 by default.
         Description(d => d
-            .Produces(404));
+            .ClearDefaultProduces(204)
+            .Produces(200)
+            .Produces(404)
+            .ProducesProblemFE(400)
+            .ProducesProblemFE(409));
     }
 
     /// <summary>
@@ -77,15 +90,42 @@ public class UpdateUseCaseEndpoint : Endpoint<UpdateUseCaseRequest>
     /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
     public override async Task HandleAsync(UpdateUseCaseRequest req, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(req.Name))
+        {
+            AddError(r => r.Name, "Name is required");
+            await Send.ErrorsAsync(cancellation: ct);
+            return;
+        }
+
+        // An id that is no GUID names no use case.
+        if (!Guid.TryParse(req.Id, out var id))
+        {
+            await Send.NotFoundAsync(ct);
+            return;
+        }
+
+        var name = req.Name.Trim();
+        if (await UseCaseNames.IsTakenAsync(_repo, name, except: id))
+        {
+            AddError(r => r.Name, "A use case with this name exists already");
+            await Send.ErrorsAsync(StatusCodes.Status409Conflict, ct);
+            return;
+        }
+
         try
         {
-            var entity = new UseCase(req.Id, req.Name, req.Description);
+            var entity = new UseCase(id, name, req.Description?.Trim() ?? string.Empty)
+            {
+                UpdatedAt = DateTimeOffset.UtcNow,
+                UpdatedBy = UseCaseAuthor.Of(User),
+            };
             await _repo.UpdateUseCaseAsync(entity);
-            await SendOkAsync(ct);
+            _publication.Notify();
+            await Send.OkAsync(ct);
         }
         catch (OperationCanceledException)
         {
-            await SendNotFoundAsync(ct);
+            await Send.NotFoundAsync(ct);
         }
         catch (Exception ex)
         {

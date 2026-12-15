@@ -9,14 +9,17 @@
 // under that license.
 
 using FastEndpoints;
-using FluentAssertions;
+using Shouldly;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
-using UseCaseService.Api.Endpoints.UseCases;
-using UseCaseService.Domain.Models;
-using UseCaseService.Domain.Repositories;
+using Gaeco.UseCase.Api.Endpoints.UseCases;
+using Gaeco.UseCase.Api.Services.Publishing;
+using Gaeco.UseCase.Domain.Repositories;
 
-namespace UseCaseService.Api.Test.Endpoints.UseCases;
+namespace Gaeco.UseCase.Api.Tests.Endpoints.UseCases;
+
+// Inside the namespace: otherwise the namespace Gaeco.UseCase hides the type UseCase.
+using Gaeco.UseCase.Domain.Models;
 
 public class DeleteUseCaseEndpointTests
 {
@@ -31,36 +34,47 @@ public class DeleteUseCaseEndpointTests
 
         ep = Factory.Create<DeleteUseCaseEndpoint>(
             repo,
+            new UseCasePublicationSignal(),
             logger);
     }
 
     [Fact]
     public async Task When_EntityExists_Then_ReturnsOk()
     {
-        repo.DeleteUseCaseAsync(Arg.Any<string>()).Returns(new UseCase("id", "n", "d"));
+        var id = Guid.NewGuid();
+        repo.DeleteUseCaseAsync(Arg.Any<Guid>()).Returns(new UseCase(id, "n", "d"));
 
-        await ep.HandleAsync(new DeleteUseCaseRequest { Id = "id" }, CancellationToken.None);
+        await ep.HandleAsync(new DeleteUseCaseRequest { Id = id.ToString() }, TestContext.Current.CancellationToken);
 
-        ep.HttpContext.Response.StatusCode.Should().Be(200);
-        await repo.Received(1).DeleteUseCaseAsync("id");
+        ep.HttpContext.Response.StatusCode.ShouldBe(200);
+        await repo.Received(1).DeleteUseCaseAsync(id);
     }
 
     [Fact]
     public async Task When_EntityMissing_Then_NotFound()
     {
-        repo.DeleteUseCaseAsync(Arg.Any<string>()).Returns<Task<UseCase>>(_ => throw new OperationCanceledException());
+        repo.DeleteUseCaseAsync(Arg.Any<Guid>()).Returns<Task<UseCase>>(_ => throw new OperationCanceledException());
 
-        await ep.HandleAsync(new DeleteUseCaseRequest { Id = "missing" }, CancellationToken.None);
+        await ep.HandleAsync(new DeleteUseCaseRequest { Id = Guid.NewGuid().ToString() }, TestContext.Current.CancellationToken);
 
-        ep.HttpContext.Response.StatusCode.Should().Be(404);
+        ep.HttpContext.Response.StatusCode.ShouldBe(404);
+    }
+
+    [Fact]
+    public async Task When_IdIsNoGuid_Then_NotFound()
+    {
+        await ep.HandleAsync(new DeleteUseCaseRequest { Id = "missing" }, TestContext.Current.CancellationToken);
+
+        ep.HttpContext.Response.StatusCode.ShouldBe(404);
+        await repo.DidNotReceive().DeleteUseCaseAsync(Arg.Any<Guid>());
     }
 
     [Fact]
     public async Task When_RepositoryThrows_Then_Throws()
     {
-        repo.DeleteUseCaseAsync(Arg.Any<string>()).Returns<Task<UseCase>>(_ => throw new Exception("boom"));
+        repo.DeleteUseCaseAsync(Arg.Any<Guid>()).Returns<Task<UseCase>>(_ => throw new Exception("boom"));
 
-        Func<Task> act = () => ep.HandleAsync(new DeleteUseCaseRequest { Id = "id" }, CancellationToken.None);
-        await act.Should().ThrowAsync<Exception>();
+        Func<Task> act = () => ep.HandleAsync(new DeleteUseCaseRequest { Id = Guid.NewGuid().ToString() }, TestContext.Current.CancellationToken);
+        await Should.ThrowAsync<Exception>(act);
     }
 }
