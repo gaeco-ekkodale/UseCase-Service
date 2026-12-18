@@ -5,7 +5,7 @@ librdkafka keeps at most 4 MB fetched and 16 MB queued (`KafkaOptions.LimitBuffe
 `IdleMemoryTrimmer` checks every 10 s; after at least 32 MB of work, once less than 8 MB came in the
 last 10 s, it runs a compacting collection and `malloc_trim`.
 
-Runtime settings are environment variables in `Server/Api/Dockerfile` and `Dockerfile_Pipe`:
+Runtime settings are environment variables in `Server/Api/Dockerfile` (the CI image sets the same):
 
 | Setting | Why |
 | --- | --- |

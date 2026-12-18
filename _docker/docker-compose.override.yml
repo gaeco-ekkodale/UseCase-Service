@@ -9,8 +9,8 @@
 # under that license.
 
 # Local development: published host ports, http/localhost URLs and build-from-source.
-# `docker compose up` merges this file with docker-compose.yml, and the job package of
-# tools-app-registry merges both into the packaged -local variant.
+# `docker compose up` merges this file with docker-compose.yml, and the package build
+# merges both into the packaged -local variant.
 name: usecase
 services:
   use-case-postgres:
@@ -22,8 +22,6 @@ services:
     build:
       context: ..
       dockerfile: Server/Api/Dockerfile
-      secrets:
-        - nugetconfig
     restart: "no"
     ports:
       - "127.0.0.1:5130:80"
@@ -31,7 +29,3 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       Keycloak__ServerUrl: ${KEYCLOAK_URL}
       Keycloak__Authority: http://${KEYCLOAK_SERVER_HOSTNAME}/realms/${KEYCLOAK_REALM}
-
-secrets:
-  nugetconfig:
-    file: ../../_docker/docker-compose-files/nuget.config
